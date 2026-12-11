@@ -1,17 +1,22 @@
 services:
-  migrator:
+  conciliador-migrator:
     container_name: conciliador-migrator
     image: guilhermemrt/conciliadorcontabil-migrator:testing
     volumes:
       - migrator_runtime_data:/opt/www/runtime
+    configs:
+      - source: migrator_env_v6
+        target: /opt/www/.env
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
     ports:
       - "9500:9500"
       - "9501:9501"
     depends_on:
-      - migrator-postgres
       - redis
     networks:
-      - conciliador-net
+      - migrator-net
       - network_public
       # - app-network
 
@@ -20,30 +25,25 @@ services:
     image: guilhermemrt/conciliadorcontabil-migrator:testing
     volumes:
       - migrator_runtime_data:/opt/www/runtime
+    configs:
+      - source: migrator_env_v6
+        target: /opt/www/.env
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
     environment:
       - APP_ENV=dev
       - SCAN_CACHEABLE=false
     depends_on:
-      - migrator
-      - migrator-postgres
+      - conciliador-migrator
       - redis
     networks:
-      - conciliador-net
+      - migrator-net
       - network_public
       # - app-network
     # Mesma imagem da API; o consumer da fila é forkado via `processes` em
     # config/autoload/async_queue.php. Permite escalar horizontalmente
     # com `docker compose up -d --scale migrator-worker=N`.
-
-  migrator-postgres:
-    container_name: conciliador-migrator-postgres
-    image: postgres:16-alpine
-    ports:
-      - "5433:5432"
-    volumes:
-      - migrator_postgres_data:/var/lib/postgresql/data
-    networks:
-      - conciliador-net
 
   redis:
     container_name: conciliador-migrator-redis
@@ -54,16 +54,19 @@ services:
     volumes:
       - migrator_redis_data:/data
     networks:
-      - conciliador-net
+      - migrator-net
 
 volumes:
-  migrator_postgres_data:
   migrator_redis_data:
   migrator_runtime_data:
-
+    
+configs:
+  migrator_env_v6:
+    external: true
+    
 networks:
-  conciliador-net:
-    name: conciliador-net
+  migrator-net:
+    name: migrator-net
   network_public:
     name: network_public
     external: true

@@ -85,7 +85,8 @@ class CompanyLayoutFixedAccountSource extends AbstractLegacySource
                 'LF-' || layout_empresa.pk AS legacy_id,
                 layout_empresa.pk AS legacy_company_layout_id,
                 layout_empresa.conta_fixa AS bank_account,
-                layout_empresa.contas_fixas_modelo
+                layout_empresa.contas_fixas_modelo,
+                true AS is_default_account
             FROM layout_empresa
             JOIN layout ON layout.pk = layout_empresa.fk_layoutimp AND layout.visivel = 1
             WHERE layout_empresa.conta_fixa_hab = true
