@@ -98,7 +98,7 @@ MIGRATION_ENCRYPTED_API_KEY=v1... bash test/e2e/smoke-pull-mode.sh
 ## Adicionar uma nova entidade ao pull-mode
 
 1. Criar classe em `app/PullMode/Source` estendendo `AbstractLegacySource`.
-2. Definir `entity()`, `targetTable()` e `sql()`.
+2. Definir `entity()`, `targetTable()` e `sql()`. Se outro source já grava na mesma tabela, usar um `entity()` distinto e sobrescrever `idMappingEntity()` com o nome que ele usa no mapping.
 3. Usar aliases no SQL com nomes finais esperados no destino.
 4. Expor IDs legados como `legacy_id` e FKs como `legacy_<nome>_id`.
 5. Definir `fkMap()` apontando cada FK legada para a entidade do mapping.

@@ -12,23 +12,21 @@ declare(strict_types=1);
 
 namespace App\PullMode\Source;
 
-use App\Service\IdMappingService;
 use App\Service\LookupCacheService;
 use Hyperf\Di\Annotation\Inject;
 
 /**
- * Source legada → `layouts`. Auto-referência via `reference_layout`.
+ * Source legada → `layouts`. Lê só os layouts mestres (sem `fk_layout_mestre`)
+ * que têm empresa vinculada ou layout replicado.
  *
- * TODO: ajustar nome da tabela legada e aliases das colunas.
+ * Os replicados ficam no `ReplicatedLayoutSource`, que roda depois deste e
+ * resolve o `reference_layout`.
  */
 class LayoutSource extends AbstractLegacySource
 {
     
     #[Inject]
     protected LookupCacheService $lookupCacheService;
-
-    #[Inject]
-    protected IdMappingService $idMappingService;
     
     public function entity(): string
     {
@@ -44,7 +42,6 @@ class LayoutSource extends AbstractLegacySource
     {
         return [
             'legacy_contract_id' => 'contracts',
-            'reference_layout' => 'layouts',
         ];
     }
 
@@ -55,10 +52,6 @@ class LayoutSource extends AbstractLegacySource
             $row['layouts_admin_id'] = $this->lookupCacheService->resolve('layouts_admin', $row['code']);
         }
 
-        if (! empty($row['reference_layout'])) {
-            $row['reference_layout'] = $this->idMappingService->resolve('layouts', $row['reference_layout'], $_contractId);
-        }
-
         if (isset($row['day_to_add_when_import']) && $row['day_to_add_when_import'] > 999) {
             $row['day_to_add_when_import'] = 999;
         }
@@ -67,98 +60,98 @@ class LayoutSource extends AbstractLegacySource
 
     public function sql(): string
     {
-        return <<<'SQL'
+        $columns = <<<'SQL'
             SELECT DISTINCT
-                layout.pk                                                       AS code,
-                layout.pk                                                       AS legacy_id,
-                nome                                                            AS name,
-                CASE setor WHEN 'C' THEN 'Contábil' ELSE 'Fiscal' END          AS sector,
-                COALESCE(NULLIF(formato, ''), 'PDF')                            AS format,
-                COALESCE(INITCAP(tipomovimento), 'Ambos')                       AS movement_type,
-                COALESCE(linha, 1)                                              AS start_row,
+                layout.pk                                                              AS code,
+                layout.pk                                                              AS legacy_id,
+                layout.nome                                                            AS name,
+                CASE layout.setor WHEN 'C' THEN 'Contábil' ELSE 'Fiscal' END           AS sector,
+                COALESCE(NULLIF(layout.formato, ''), 'PDF')                            AS format,
+                COALESCE(INITCAP(layout.tipomovimento), 'Ambos')                       AS movement_type,
+                COALESCE(layout.linha, 1)                                              AS start_row,
 
-                numdocumento                                                    AS num_doc_column,
-                parcela                                                         AS parcel_separator,
-                "data"                                                          AS date_column,
-                historico                                                       AS history_column,
-                historicocontinua                                               AS history_2_lines_column,
-                fornecedor                                                      AS client_supplier_column,
-                cpfcnpj_forn                                                    AS cpf_cnpj_column,
-                dc                                                              AS debit_credit_column,
-                datavencimento                                                  AS due_date_column,
-                banco                                                           AS bank_column,
-                participante                                                    AS third_party_participant_column,
-                infadicional                                                    AS additional_information_column,
-                LEFT(infadicional2::text, 10)                                    AS complement_column,
-                contadeb                                                        AS debit_account_column,
-                contacred                                                       AS credit_account_column,
-                filial                                                          AS filial_column,
-                infadicional3                                                   AS additional_information_3_column,
-                ignorar                                                         AS ignore_history,
-                layout.obs                                                      AS comments,
+                layout.numdocumento                                                    AS num_doc_column,
+                layout.parcela                                                         AS parcel_separator,
+                layout."data"                                                          AS date_column,
+                layout.historico                                                       AS history_column,
+                layout.historicocontinua                                               AS history_2_lines_column,
+                layout.fornecedor                                                      AS client_supplier_column,
+                layout.cpfcnpj_forn                                                    AS cpf_cnpj_column,
+                layout.dc                                                              AS debit_credit_column,
+                layout.datavencimento                                                  AS due_date_column,
+                layout.banco                                                           AS bank_column,
+                layout.participante                                                    AS third_party_participant_column,
+                layout.infadicional                                                    AS additional_information_column,
+                LEFT(layout.infadicional2::text, 10)                                   AS complement_column,
+                layout.contadeb                                                        AS debit_account_column,
+                layout.contacred                                                       AS credit_account_column,
+                layout.filial                                                          AS filial_column,
+                layout.infadicional3                                                   AS additional_information_3_column,
+                layout.ignorar                                                         AS ignore_history,
+                layout.obs                                                             AS comments,
 
-                valor                                                           AS credit_value_column,
-                valor_debito                                                    AS debit_value_column,
-                juros                                                           AS interest_column,
-                multa                                                           AS fine_column,
-                desconto                                                        AS discounts_column,
-                valordevolucao                                                  AS refund_values_column,
-                valoroutros                                                     AS other_values_column,
+                layout.valor                                                           AS credit_value_column,
+                layout.valor_debito                                                    AS debit_value_column,
+                layout.juros                                                           AS interest_column,
+                layout.multa                                                           AS fine_column,
+                layout.desconto                                                        AS discounts_column,
+                layout.valordevolucao                                                  AS refund_values_column,
+                layout.valoroutros                                                     AS other_values_column,
 
-                CASE dataanterior           WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_date,
-                CASE fornecedoranterior     WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_client_supplier,
-                CASE inforadicionalanterior WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_adicional_information,
-                CASE historicoanterior      WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_history,
-                CASE filialanterior         WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_filial,
-                CASE bancoanterior          WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_bank,
-                CASE historicosomenteprimeiralinha WHEN 1 THEN TRUE ELSE FALSE END AS consider_history_only_fline,
+                CASE layout.dataanterior           WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_date,
+                CASE layout.fornecedoranterior     WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_client_supplier,
+                CASE layout.inforadicionalanterior WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_adicional_information,
+                CASE layout.historicoanterior      WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_history,
+                CASE layout.filialanterior         WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_filial,
+                CASE layout.bancoanterior          WHEN 1 THEN TRUE ELSE FALSE END     AS consider_previous_bank,
+                CASE layout.historicosomenteprimeiralinha WHEN 1 THEN TRUE ELSE FALSE END AS consider_history_only_fline,
 
-                CASE WHEN fk_layout_mestre IS NOT NULL THEN true ELSE false END AS is_default_layout,
-                CASE WHEN fk_layout_mestre IS NULL     THEN true ELSE false END AS is_layout_master,
-                fk_layout_mestre                                                AS reference_layout,
+                FALSE     AS is_default_layout,
+                FALSE                                                                  AS is_layout_master,
+                layout.fk_layout_mestre                                                AS reference_layout,
 
-                CASE possui_cd_cc     WHEN 1 THEN TRUE ELSE FALSE END           AS has_d_c_account,
-                CASE cpfcnpj_to_part  WHEN 1 THEN TRUE ELSE FALSE END           AS copy_third_party_participant_doc,
-                CASE solicitarmes     WHEN 1 THEN TRUE ELSE FALSE END           AS request_month,
-                CASE solicitarano     WHEN 1 THEN TRUE ELSE FALSE END           AS request_year,
-                CASE solicitar_serie  WHEN 1 THEN TRUE ELSE FALSE END           AS request_serie,
-                CASE solicitar_especie WHEN 1 THEN TRUE ELSE FALSE END          AS request_especie,
-                CURRENT_DATABASE()                                              AS legacy_contract_id,
+                CASE layout.possui_cd_cc     WHEN 1 THEN TRUE ELSE FALSE END           AS has_d_c_account,
+                CASE layout.cpfcnpj_to_part  WHEN 1 THEN TRUE ELSE FALSE END           AS copy_third_party_participant_doc,
+                CASE layout.solicitarmes     WHEN 1 THEN TRUE ELSE FALSE END           AS request_month,
+                CASE layout.solicitarano     WHEN 1 THEN TRUE ELSE FALSE END           AS request_year,
+                CASE layout.solicitar_serie  WHEN 1 THEN TRUE ELSE FALSE END           AS request_serie,
+                CASE layout.solicitar_especie WHEN 1 THEN TRUE ELSE FALSE END          AS request_especie,
+                CURRENT_DATABASE()                                                     AS legacy_contract_id,
 
-                CASE agruparcd                    WHEN 1 THEN TRUE ELSE FALSE END AS consider_dc_for_accounting_rules,
-                CASE agrupahistorico              WHEN 1 THEN TRUE ELSE FALSE END AS consider_history_for_accounting_rules,
-                CASE agruparcpfcnpj               WHEN 1 THEN TRUE ELSE FALSE END AS consider_participant_doc_for_accounting_rules,
-                CASE agruparfornecedorconciliacao WHEN 1 THEN TRUE ELSE FALSE END AS consider_participant_for_accounting_rules,
-                CASE agruparbanco                 WHEN 1 THEN TRUE ELSE FALSE END AS consider_bank_for_accounting_rules,
-                CASE agruparfilial                WHEN 1 THEN TRUE ELSE FALSE END AS consider_filial_for_accounting_rules,
-                CASE agruparinfadicional          WHEN 1 THEN TRUE ELSE FALSE END AS consider_additional_info_for_accounting_rules,
+                CASE layout.agruparcd                    WHEN 1 THEN TRUE ELSE FALSE END AS consider_dc_for_accounting_rules,
+                CASE layout.agrupahistorico              WHEN 1 THEN TRUE ELSE FALSE END AS consider_history_for_accounting_rules,
+                CASE layout.agruparcpfcnpj               WHEN 1 THEN TRUE ELSE FALSE END AS consider_participant_doc_for_accounting_rules,
+                CASE layout.agruparfornecedorconciliacao WHEN 1 THEN TRUE ELSE FALSE END AS consider_participant_for_accounting_rules,
+                CASE layout.agruparbanco                 WHEN 1 THEN TRUE ELSE FALSE END AS consider_bank_for_accounting_rules,
+                CASE layout.agruparfilial                WHEN 1 THEN TRUE ELSE FALSE END AS consider_filial_for_accounting_rules,
+                CASE layout.agruparinfadicional          WHEN 1 THEN TRUE ELSE FALSE END AS consider_additional_info_for_accounting_rules,
                 FALSE                                                           AS consider_additional_info_2_for_accounting_rules,
-                CASE agruparinfadicional3         WHEN 1 THEN TRUE ELSE FALSE END AS consider_additional_info_3_for_accounting_rules,
+                CASE layout.agruparinfadicional3         WHEN 1 THEN TRUE ELSE FALSE END AS consider_additional_info_3_for_accounting_rules,
                 FALSE                                                           AS consider_rule_extra_for_accounting_rules,
 
-                CASE numdocnohistorico      WHEN 1 THEN TRUE ELSE FALSE END     AS include_document_number_in_history_when_export,
-                CASE historicoremoverquebra WHEN 1 THEN TRUE ELSE FALSE END     AS remove_line_break_in_history_when_export,
-                CASE mantervalor            WHEN 1 THEN TRUE ELSE FALSE END     AS keep_original_values_when_import,
-                parcela_padrao                                                  AS parcel_separator_when_import,
-                CASE WHEN diaadd BETWEEN 0 AND 999 THEN diaadd::text ELSE NULL END AS day_to_add_when_import,
+                CASE layout.numdocnohistorico      WHEN 1 THEN TRUE ELSE FALSE END     AS include_document_number_in_history_when_export,
+                CASE layout.historicoremoverquebra WHEN 1 THEN TRUE ELSE FALSE END     AS remove_line_break_in_history_when_export,
+                CASE layout.mantervalor            WHEN 1 THEN TRUE ELSE FALSE END     AS keep_original_values_when_import,
+                layout.parcela_padrao                                                  AS parcel_separator_when_import,
+                CASE WHEN layout.diaadd BETWEEN 0 AND 999 THEN layout.diaadd::text ELSE NULL END AS day_to_add_when_import,
 
-                CASE alterar_numerodocumento WHEN 1 THEN TRUE ELSE FALSE END    AS show_document_number,
-                CASE mostrarparcela         WHEN 1 THEN TRUE ELSE FALSE END     AS show_parcel,
-                CASE naoexibir              WHEN 1 THEN TRUE ELSE FALSE END     AS hide_in_list,
-                CASE mostrarfornecedor      WHEN 1 THEN TRUE ELSE FALSE END     AS show_participant,
-                CASE mostrarbanco           WHEN 1 THEN TRUE ELSE FALSE END     AS show_bank,
-                CASE editargrid             WHEN 1 THEN TRUE ELSE FALSE END     AS enable_edit_in_grid,
-                CASE mostrarfilial          WHEN 1 THEN TRUE ELSE FALSE END     AS show_filial,
-                CASE mostrar_compl          WHEN 1 THEN TRUE ELSE FALSE END     AS show_complement,
-                CASE mostrar_infoadd        WHEN 1 THEN TRUE ELSE FALSE END     AS show_additional_info_1,
+                CASE layout.alterar_numerodocumento WHEN 1 THEN TRUE ELSE FALSE END    AS show_document_number,
+                CASE layout.mostrarparcela         WHEN 1 THEN TRUE ELSE FALSE END     AS show_parcel,
+                CASE layout.naoexibir              WHEN 1 THEN TRUE ELSE FALSE END     AS hide_in_list,
+                CASE layout.mostrarfornecedor      WHEN 1 THEN TRUE ELSE FALSE END     AS show_participant,
+                CASE layout.mostrarbanco           WHEN 1 THEN TRUE ELSE FALSE END     AS show_bank,
+                CASE layout.editargrid             WHEN 1 THEN TRUE ELSE FALSE END     AS enable_edit_in_grid,
+                CASE layout.mostrarfilial          WHEN 1 THEN TRUE ELSE FALSE END     AS show_filial,
+                CASE layout.mostrar_compl          WHEN 1 THEN TRUE ELSE FALSE END     AS show_complement,
+                CASE layout.mostrar_infoadd        WHEN 1 THEN TRUE ELSE FALSE END     AS show_additional_info_1,
                 FALSE                                                           AS show_additional_info_2,
-                CASE mostrar_infoadd3       WHEN 1 THEN TRUE ELSE FALSE END     AS show_additional_info_3,
-                CASE alterar_numerodocumento WHEN 1 THEN TRUE ELSE FALSE END    AS change_document_number,
-                CASE invertersinal          WHEN 1 THEN TRUE ELSE FALSE END     AS invert_sign,
-                CASE imp_lnc_bloqueado      WHEN 1 THEN TRUE ELSE FALSE END     AS import_blocked_entries,
-                CASE extrato                WHEN 1 THEN TRUE ELSE FALSE END     AS bank_statement,
-                CASE parcela_padrao         WHEN 1 THEN TRUE ELSE FALSE END     AS bring_1_as_default_parcel,
-                COALESCE(confronto_banco, FALSE)                                AS confront_consider_banks,
+                CASE layout.mostrar_infoadd3       WHEN 1 THEN TRUE ELSE FALSE END     AS show_additional_info_3,
+                CASE layout.alterar_numerodocumento WHEN 1 THEN TRUE ELSE FALSE END    AS change_document_number,
+                CASE layout.invertersinal          WHEN 1 THEN TRUE ELSE FALSE END     AS invert_sign,
+                CASE layout.imp_lnc_bloqueado      WHEN 1 THEN TRUE ELSE FALSE END     AS import_blocked_entries,
+                CASE layout.extrato                WHEN 1 THEN TRUE ELSE FALSE END     AS bank_statement,
+                CASE layout.parcela_padrao         WHEN 1 THEN TRUE ELSE FALSE END     AS bring_1_as_default_parcel,
+                COALESCE(layout.confronto_banco, FALSE)                                AS confront_consider_banks,
 
                 NULL                                                            AS layouts_admin_id,
                 NULL                                                            AS tariff_column,
@@ -177,23 +170,14 @@ class LayoutSource extends AbstractLegacySource
                 NULL                                                            AS csll_cosirf_column,
                 NULL                                                            AS irpj_cosirf_column,
                 NULL                                                            AS irrfp_column
-            FROM public.layout
-            JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
-            WHERE visivel = 1
-              AND tipo = 'IMP'
-            ORDER BY layout.pk
         SQL;
+
+        return $columns . "\n" . $this->fromClause() . "\nORDER BY layout.pk";
     }
 
     public function countSql(): ?string
     {
-        return <<<'SQL'
-            SELECT COUNT(DISTINCT layout.pk) AS count
-            FROM public.layout
-            JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
-            WHERE visivel = 1
-              AND tipo = 'IMP'
-        SQL;
+        return "SELECT COUNT(DISTINCT layout.pk) AS count\n" . $this->fromClause();
     }
 
     public function validationRules(): array
@@ -205,5 +189,22 @@ class LayoutSource extends AbstractLegacySource
             'movement_type' => 'required|in:Ambos,Pagar,Receber',
             'start_row' => 'required|integer|min:1',
         ];
+    }
+
+    /**
+     * FROM/JOIN/WHERE compartilhado por `sql()` e `countSql()`. Os JOINs repetem o
+     * layout por empresa e por filho: quem usa precisa do DISTINCT.
+     */
+    protected function fromClause(): string
+    {
+        return <<<'SQL'
+            FROM public.layout
+            LEFT JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
+            LEFT JOIN layout layout_filho ON layout.pk = layout_filho.fk_layout_mestre
+            WHERE layout.visivel = 1
+              AND layout.tipo = 'IMP'
+              and layout.fk_layout_mestre is null
+              AND (layout_empresa.pk is not null or layout_filho.pk is not null)
+        SQL;
     }
 }

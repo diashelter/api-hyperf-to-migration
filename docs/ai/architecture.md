@@ -214,7 +214,8 @@ Configuração da fila:
 
 Cada entidade do pull-mode é definida por uma classe em `app/PullMode/Source`. Essas classes informam:
 
-- nome lógico da entidade (`entity()`);
+- nome lógico da entidade (`entity()`), chave do andamento em `entity_progress`;
+- nome usado em `migration_id_mappings` (`idMappingEntity()`), igual a `entity()` por padrão;
 - tabela de destino (`targetTable()`);
 - SQL de leitura do legado (`sql()`);
 - tamanho de chunk (`chunkSize()`);
@@ -315,10 +316,11 @@ Ordem atual em `EntityMetadataRegistry::sources()`:
 | 3 | `ContractUserSource` | `contract_users` | `usuarios` | `contract_user` | Handler especial de pivot; resolve role em `lookup_cache` |
 | 4 | `PlanSource` | `plans` | `pcontasconc` | `plans` | Depende de `contracts` |
 | 5 | `RulesSharingSource` | `rules_sharings` | `plano_contas` | `rules_sharings` | Depende de `contracts` |
-| 6 | `LayoutSource` | `layouts` | `layout` + `layout_empresa` | `layouts` | Depende de `contracts`; pode referenciar outro layout |
-| 7 | `PlanItemSource` | `plan_items` | `pcontasconc_item` | `plan_items` | Keyset pagination; não possui `contract_id` |
-| 8 | `CompanySource` | `companies` | `empresas` | `companies` | Depende de `contracts`, `plans`, `rules_sharings` |
-| 9 | `CompanyLayoutSource` | `company_layout` | `layout_empresa` + `layout` | `company_layout` | Depende de `companies`, `layouts`, `layouts_admin`; não possui `contract_id` |
+| 6 | `LayoutSource` | `layouts` | `layout` + `layout_empresa` | `layouts` | Só mestres, com empresa vinculada ou layout replicado; depende de `contracts` |
+| 7 | `ReplicatedLayoutSource` | `replicated_layouts` | `layout` + `layout_empresa` | `layouts` | Só replicados (com mestre) vinculados a empresa; ids mapeados como `layouts`; resolve `reference_layout` no `transformRow()` |
+| 8 | `PlanItemSource` | `plan_items` | `pcontasconc_item` | `plan_items` | Keyset pagination; não possui `contract_id` |
+| 9 | `CompanySource` | `companies` | `empresas` | `companies` | Depende de `contracts`, `plans`, `rules_sharings` |
+| 10 | `CompanyLayoutSource` | `company_layout` | `layout_empresa` + `layout` | `company_layout` | Depende de `companies`, `layouts`, `layouts_admin`; não possui `contract_id` |
 
 ### Export layouts
 

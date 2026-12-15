@@ -12,9 +12,14 @@ declare(strict_types=1);
 
 namespace HyperfTest\Cases\Unit\Service;
 
+use App\PullMode\Source\AbstractLegacySource;
+use App\PullMode\Source\ReplicatedLayoutSource;
 use App\Service\EntityMigrator;
 use App\Service\IdMappingService;
+use App\Service\MigrationJobService;
+use App\Service\ParallelInsertService;
 use App\Trait\RecordPreparation;
+use Hyperf\Collection\Collection;
 use HyperfTest\UnitTestCase;
 use Mockery;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -22,6 +27,8 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use ReflectionMethod;
 use RuntimeException;
+
+use function Swoole\Coroutine\run;
 
 /**
  * @internal
@@ -31,6 +38,16 @@ use RuntimeException;
 #[PreserveGlobalState(false)]
 final class EntityMigratorTest extends UnitTestCase
 {
+    private const JOB_ID = '01981a00-0000-7000-8000-000000000001';
+
+    private const CONTRACT_SCOPE = 'cont_acessus';
+
+    private const CONTRACT_UUID = '01981a00-0000-7000-8000-0000000000c1';
+
+    private const MASTER_UUID = '01981a00-0000-7000-8000-0000000000a1';
+
+    private const REPLICATED_UUID = '01981a00-0000-7000-8000-0000000000b1';
+
     public function testFilterExistingContractUserRecordsSkipsExistingAndRepeatedPairs(): void
     {
         $db = Mockery::mock('alias:Hyperf\DbConnection\Db');
@@ -268,6 +285,250 @@ final class EntityMigratorTest extends UnitTestCase
             $mappings,
             $method->invoke($migrator, $mappings, ['inserted' => 2, 'failed' => 0])
         );
+    }
+
+    public function testMigrateUsesEntityForProgressAndMappingOfCommonSource(): void
+    {
+        $source = $this->createSource('layouts', [['legacy_id' => 10, 'name' => 'Mestre']]);
+
+        [$totals, $calls] = $this->runMigrate($source);
+
+        $this->assertSame('completed', $totals['status'], $totals['error_message'] ?? '');
+        $this->assertSame(1, $totals['inserted']);
+        $this->assertSame(['layouts'], $calls['resolveMany']);
+        $this->assertSame(['layouts'], $calls['storeBatch']);
+        $this->assertSame(['layouts'], $calls['getEntityProgress']);
+        $this->assertSame(['layouts'], array_values(array_unique($calls['updateEntityProgress'])));
+    }
+
+    /**
+     * O fkMap espera o id legado. Se o transformRow já trocou o valor pelo UUID,
+     * o mapeamento não é encontrado e o campo sai do registro.
+     */
+    public function testMigrateDropsForeignKeyAlreadyResolvedBeforeFkMap(): void
+    {
+        $source = $this->createSource(
+            'layouts',
+            [['legacy_id' => 20, 'name' => 'Replicado', 'reference_layout' => self::MASTER_UUID]],
+            ['legacy_contract_id' => 'contracts', 'reference_layout' => 'layouts'],
+        );
+
+        [$totals, $calls] = $this->runMigrate($source, ['layouts' => ['10' => self::MASTER_UUID]]);
+
+        $this->assertSame('completed', $totals['status'], $totals['error_message'] ?? '');
+        $this->assertContains(['layouts', mb_strtoupper(self::MASTER_UUID)], $calls['resolve']);
+        $this->assertCount(1, $calls['insertBatch']);
+        $this->assertSame('REPLICADO', $calls['insertBatch'][0]['name']);
+        $this->assertSame(self::CONTRACT_UUID, $calls['insertBatch'][0]['contract_id']);
+        $this->assertArrayNotHasKey('reference_layout', $calls['insertBatch'][0]);
+    }
+
+    public function testMigrateSeparatesMappingEntityFromProgressEntity(): void
+    {
+        $source = $this->createSource(
+            'replicated_layouts',
+            [['legacy_id' => 20, 'name' => 'Replicado']],
+            mappingEntity: 'layouts',
+        );
+
+        [$totals, $calls] = $this->runMigrate($source);
+
+        $this->assertSame('completed', $totals['status'], $totals['error_message'] ?? '');
+        $this->assertSame(1, $totals['inserted']);
+        $this->assertSame(['layouts'], $calls['resolveMany']);
+        $this->assertSame(['layouts'], $calls['storeBatch']);
+        $this->assertSame(['replicated_layouts'], $calls['getEntityProgress']);
+        $this->assertSame(['replicated_layouts'], array_values(array_unique($calls['updateEntityProgress'])));
+    }
+
+    public function testMigrateSkipsRecordAlreadyMappedUnderMappingEntity(): void
+    {
+        $db = Mockery::mock('alias:Hyperf\DbConnection\Db');
+        $builder = Mockery::mock();
+
+        $db->shouldReceive('connection')->once()->with('conciliador_web')->andReturn($builder);
+        $builder->shouldReceive('table')->once()->with('layouts')->andReturnSelf();
+        $builder->shouldReceive('whereIn')->once()->with('id', [self::REPLICATED_UUID])->andReturnSelf();
+        $builder->shouldReceive('pluck')->once()->with('id')->andReturn(new Collection([self::REPLICATED_UUID]));
+
+        $source = $this->createSource(
+            'replicated_layouts',
+            [['legacy_id' => 20, 'name' => 'Replicado']],
+            mappingEntity: 'layouts',
+        );
+
+        [$totals, $calls] = $this->runMigrate($source, ['layouts' => ['20' => self::REPLICATED_UUID]]);
+
+        $this->assertSame('completed', $totals['status'], $totals['error_message'] ?? '');
+        $this->assertSame(1, $totals['skipped']);
+        $this->assertSame(0, $totals['inserted']);
+        $this->assertSame([], $calls['insertBatch']);
+        $this->assertSame([], $calls['storeBatch']);
+    }
+
+    public function testMigrateKeepsMasterReferenceOfReplicatedLayout(): void
+    {
+        $source = new class extends ReplicatedLayoutSource {
+            public function count(string $connection): ?int
+            {
+                return 1;
+            }
+
+            public function paginate(string $connection, ?string $lastId, int $limit): array
+            {
+                return $lastId === null
+                    ? [['code' => 2000, 'legacy_id' => 20, 'name' => 'Replicado', 'reference_layout' => 10]]
+                    : [];
+            }
+        };
+
+        [$totals, $calls] = $this->runMigrate($source, ['layouts' => ['10' => self::MASTER_UUID]]);
+
+        $this->assertSame('completed', $totals['status'], $totals['error_message'] ?? '');
+        $this->assertCount(1, $calls['insertBatch']);
+        $this->assertEqualsIgnoringCase(self::MASTER_UUID, $calls['insertBatch'][0]['reference_layout']);
+        $this->assertSame(['layouts'], $calls['storeBatch']);
+        $this->assertSame(['replicated_layouts'], array_values(array_unique($calls['updateEntityProgress'])));
+    }
+
+    /**
+     * Source com linhas fixas, gravando em `layouts`, sem acesso ao banco legado.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @param array<string, string> $fkMap
+     */
+    private function createSource(
+        string $entity,
+        array $rows,
+        array $fkMap = ['legacy_contract_id' => 'contracts'],
+        ?string $mappingEntity = null
+    ): AbstractLegacySource {
+        return new class($entity, $rows, $fkMap, $mappingEntity) extends AbstractLegacySource {
+            /**
+             * @param array<int, array<string, mixed>> $rows
+             * @param array<string, string> $fkMap
+             */
+            public function __construct(
+                private string $entity,
+                private array $rows,
+                private array $fkMap,
+                private ?string $mappingEntity
+            ) {
+            }
+
+            public function entity(): string
+            {
+                return $this->entity;
+            }
+
+            public function idMappingEntity(): string
+            {
+                return $this->mappingEntity ?? parent::idMappingEntity();
+            }
+
+            public function targetTable(): string
+            {
+                return 'layouts';
+            }
+
+            public function sql(): string
+            {
+                return '';
+            }
+
+            public function fkMap(): array
+            {
+                return $this->fkMap;
+            }
+
+            public function count(string $connection): ?int
+            {
+                return count($this->rows);
+            }
+
+            public function paginate(string $connection, ?string $lastId, int $limit): array
+            {
+                return $lastId === null ? $this->rows : [];
+            }
+        };
+    }
+
+    /**
+     * Executa o pipeline com os serviços em mock. As chamadas ficam registradas
+     * para serem verificadas fora da corrotina.
+     *
+     * @param array<string, array<string, string>> $mappings entity => [legacy_id => new_id]
+     * @return array{0: array<string, mixed>, 1: array<string, array<int, mixed>>}
+     */
+    private function runMigrate(AbstractLegacySource $source, array $mappings = []): array
+    {
+        $mappings['contracts'] = [self::CONTRACT_SCOPE => self::CONTRACT_UUID];
+        $calls = [
+            'resolve' => [],
+            'resolveMany' => [],
+            'storeBatch' => [],
+            'getEntityProgress' => [],
+            'updateEntityProgress' => [],
+            'insertBatch' => [],
+        ];
+
+        $idMappingService = Mockery::mock(IdMappingService::class);
+        $idMappingService->shouldReceive('prewarm', 'prewarmMulti')->andReturnNull();
+        $idMappingService->shouldReceive('resolve')->andReturnUsing(
+            static function (string $entity, int|string $legacyId) use (&$calls, $mappings): ?string {
+                $calls['resolve'][] = [$entity, (string) $legacyId];
+                return $mappings[$entity][(string) $legacyId] ?? null;
+            }
+        );
+        $idMappingService->shouldReceive('resolveMany')->andReturnUsing(
+            static function (string $entity, array $legacyIds) use (&$calls, $mappings): array {
+                $calls['resolveMany'][] = $entity;
+                return array_intersect_key($mappings[$entity] ?? [], array_flip($legacyIds));
+            }
+        );
+        $idMappingService->shouldReceive('storeBatch')->andReturnUsing(
+            static function (string $entity) use (&$calls): void {
+                $calls['storeBatch'][] = $entity;
+            }
+        );
+
+        $jobService = Mockery::mock(MigrationJobService::class);
+        $jobService->shouldReceive('incrementTotals')->andReturnNull();
+        $jobService->shouldReceive('getEntityProgress')->andReturnUsing(
+            static function (string $jobId, string $entity) use (&$calls): array {
+                $calls['getEntityProgress'][] = $entity;
+                return [];
+            }
+        );
+        $jobService->shouldReceive('updateEntityProgress')->andReturnUsing(
+            static function (string $jobId, string $entity) use (&$calls): void {
+                $calls['updateEntityProgress'][] = $entity;
+            }
+        );
+
+        $insertService = Mockery::mock(ParallelInsertService::class);
+        $insertService->shouldReceive('insertBatch')->andReturnUsing(
+            static function (string $table, array $records) use (&$calls): array {
+                array_push($calls['insertBatch'], ...$records);
+                return ['inserted' => count($records), 'failed' => 0, 'errors' => []];
+            }
+        );
+
+        $migrator = new EntityMigrator();
+        $this->injectProperty($migrator, 'idMappingService', $idMappingService);
+        $this->injectProperty($migrator, 'jobService', $jobService);
+        $this->injectProperty($migrator, 'insertService', $insertService);
+
+        if ($source instanceof ReplicatedLayoutSource) {
+            $this->injectProperty($source, 'idMappingService', $idMappingService);
+        }
+
+        $totals = [];
+        run(static function () use (&$totals, $migrator, $source): void {
+            $totals = $migrator->migrate(self::JOB_ID, $source, 'legacy', self::CONTRACT_SCOPE);
+        });
+
+        return [$totals, $calls];
     }
 
     /**
