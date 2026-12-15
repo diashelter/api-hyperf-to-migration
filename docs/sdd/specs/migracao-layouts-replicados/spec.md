@@ -1,6 +1,7 @@
 # Spec: Migrar os layouts replicados num source próprio, depois dos mestres (`api-hyperf-to-migration`)
 
-> Status: proposto — questões 1 e 2 respondidas em 2026-12-14
+> Status: implementado (2026-12-15) — questões 1 e 2 respondidas em 2026-12-14; D5 incluído em
+> 2026-12-15 a pedido do usuário
 > Spec irmã: `conciliadorweb:docs/sdd/specs/migracao-banco-entidade-layouts-replicados` (rótulo e
 > ordem de `replicated_layouts` na tela de migração)
 > Slug: `migracao-layouts-replicados`
@@ -126,6 +127,10 @@ outros sources.
 - **RF8.** O `LayoutSource` não resolve mais `reference_layout`: nem no `transformRow`, nem no
   `fkMap`. O restante do `transformRow` dele (`layouts_admin_id`, `day_to_add_when_import`) não muda.
 
+- **RF9.** As regras comuns de layout de importação verificam exatamente os layouts que cada source
+  migra, e cada violação sai com a entidade do source (`layouts` ou `replicated_layouts`), contada uma
+  vez por layout.
+
 ### Não-funcionais
 
 - **RNF1.** O `target` do andamento de `replicated_layouts` é igual ao número de linhas distintas do
@@ -182,10 +187,21 @@ fica `NULL`, sem erro.
 `COUNT(DISTINCT layout.pk)` com os mesmos `FROM`/`JOIN`/`WHERE` do `sql()` atual, de preferência
 reaproveitando o trecho de D1.
 
+### D5. Validação do legado sobre as mesmas linhas dos sources (RF9)
+
+Incluído em 2026-12-15 a pedido do usuário; antes era não-objetivo. Em `LegacyDuplicateValidationService`,
+as regras de layout de importação (`missing_layouts_imp_in_ccweb`, `missing_name`,
+`invalid_movement_type`, `invalid_sector`) são montadas uma vez para cada source, com o `fromClause()`
+dele (agora público) e o `entity()` dele. `missing_reference_layout` passa para `replicated_layouts` e
+acusa só o mestre que não existe em `layout`, com query própria (ajuste do usuário em 2026-12-15): olha
+todos os layouts com mestre, sem filtrar `visivel`, `tipo` ou empresa, e não acusa mestre que existe mas
+não é migrado.
+`missing_layouts_exp_in_ccweb` e `duplicate_code` ficam em `layouts`, sem mudança: a primeira é de
+exportação, e o código é único por contrato no destino, para mestres e replicados juntos.
+
 ## Não-objetivos
 
 - Mudar colunas, `transformRow` ou validações do `LayoutSource` além de D3/D4.
-- Ajustar as regras de `LegacyDuplicateValidationService` para os mestres sem empresa.
 - Migrar layouts de exportação (`MigrationOrchestrator.php:78-83` continua comentado).
 - Alterar o conciliadorweb nesta spec (ver questão 2).
 
@@ -211,6 +227,10 @@ reaproveitando o trecho de D1.
    skipped + failed`, e uma segunda execução não insere nada novo.
 6. **CA6** (RF6). Os testes existentes de `MigrationOrchestratorTest` e do `EntityMigrator`
    continuam verdes.
+
+7. **CA7** (RF9). Testes unitários: as regras comuns de `layouts` e de `replicated_layouts` usam o `FROM`
+   do source correspondente, com `DISTINCT`, e `missing_reference_layout` só existe em
+   `replicated_layouts`. Em Postgres local, cada violação sai na entidade certa, uma vez por layout.
 
 ## Riscos
 
@@ -246,6 +266,7 @@ reaproveitando o trecho de D1.
   resolução de `reference_layout` em `:47` e `:58-60`)
 - `app/PullMode/Source/AbstractLegacySource.php` (`idMappingEntity()`)
 - `app/Service/EntityMigrator.php` (`:219-224`, `:242`, `:286`)
+- `app/Service/LegacyDuplicateValidationService.php` (D5)
 - `app/Service/EntityMetadataRegistry.php` (registro e `use`; arquivo com CRLF)
 - `test/Cases/Unit/...` (testes novos de CA1–CA4; `MigrationOrchestratorTest.php` mantido verde)
 - Fora deste repo (questão 2): `conciliadorweb:app/Filament/Admin/Resources/DatabaseMigrationResource/Schemas/DatabaseMigrationInfolist.php`,

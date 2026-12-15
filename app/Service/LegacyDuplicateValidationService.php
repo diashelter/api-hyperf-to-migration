@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\PullMode\Source\LayoutSource;
+use App\PullMode\Source\ReplicatedLayoutSource;
 use Hyperf\DbConnection\Db;
 
 class LegacyDuplicateValidationService
@@ -285,22 +287,10 @@ class LegacyDuplicateValidationService
         $exportsLayoutsAdmin = Db::connection('conciliador_web')->table('layouts_admin')->where('type', 'exp')->get(['code', 'id'])->keyBy('code');
         $stringifiedExportCodes = implode(',', $exportsLayoutsAdmin->keys()->map(fn($code) => (int) $code)->toArray());
 
+        $replicatedSource = new ReplicatedLayoutSource();
+
         return [
-            $this->buildInvalidRowsRule(
-                entity: 'layouts',
-                table: 'layout',
-                rule: 'missing_layouts_imp_in_ccweb',
-                field: 'code',
-                invalidRowsSql: <<<SQL
-                   SELECT layout.pk || '-' ||nome AS value, COALESCE(layout.pk::text, '') AS legacy_id
-                    FROM public.layout
-                    JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
-                    WHERE layout.tipo = 'IMP'
-                      AND layout.pk NOT IN ({$stringifiedCodes})
-                      AND (layout.pk < 1000 OR layout.pk > 5000)
-                      GROUP BY 1,2
-                SQL
-            ),
+            ...$this->importLayoutRules(new LayoutSource(), $stringifiedCodes),
             $this->buildInvalidRowsRule(
                 entity: 'layouts',
                 table: 'layout',
@@ -315,49 +305,7 @@ class LegacyDuplicateValidationService
                       GROUP BY 1,2
                 SQL
             ),
-            $this->buildInvalidRowsRule(
-                entity: 'layouts',
-                table: 'layout',
-                rule: 'missing_name',
-                field: 'name',
-                invalidRowsSql: <<<'SQL'
-                    SELECT 'nome vazio ou nulo' AS value, COALESCE(layout.pk::text, '') AS legacy_id
-                    FROM public.layout
-                    JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
-                    WHERE visivel = 1
-                      AND tipo = 'IMP'
-                      AND (nome IS NULL OR TRIM(nome) = '')
-                SQL
-            ),
-            $this->buildInvalidRowsRule(
-                entity: 'layouts',
-                table: 'layout',
-                rule: 'invalid_movement_type',
-                field: 'movement_type',
-                invalidRowsSql: <<<'SQL'
-                    SELECT COALESCE(INITCAP(tipomovimento), '<null>') AS value, COALESCE(layout.pk::text, '') AS legacy_id
-                    FROM public.layout
-                    JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
-                    WHERE visivel = 1
-                      AND tipo = 'IMP'
-                      AND COALESCE(INITCAP(tipomovimento), 'Ambos') NOT IN ('Ambos', 'Pagar', 'Receber')
-                SQL
-            ),
-            $this->buildInvalidRowsRule(
-                entity: 'layouts',
-                table: 'layout',
-                rule: 'invalid_sector',
-                field: 'sector',
-                invalidRowsSql: <<<'SQL'
-                    SELECT COALESCE(setor::text, '<null>') AS value, COALESCE(layout.pk::text, '') AS legacy_id
-                    FROM public.layout
-                    JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
-                    WHERE visivel = 1
-                      AND tipo = 'IMP'
-                      AND setor IS NOT NULL
-                      AND setor NOT IN ('C', 'F')
-                SQL
-            ),
+            // O código é único por contrato no destino, então a regra cobre mestres e replicados juntos.
             $this->buildDuplicateRule(
                 entity: 'layouts',
                 table: 'layout',
@@ -368,23 +316,80 @@ class LegacyDuplicateValidationService
                 whereClause: "visivel = 1 AND tipo = 'IMP'",
                 legacyIdsExpression: "COALESCE(layout.pk::text, '')"
             ),
+            ...$this->importLayoutRules($replicatedSource, $stringifiedCodes),
+            // O mestre precisa ser um layout que o LayoutSource migra.
             $this->buildMissingReferenceRule(
-                entity: 'layouts',
+                entity: $replicatedSource->entity(),
                 table: 'layout',
                 rule: 'missing_reference_layout',
                 field: 'reference_layout',
-                invalidRowsSql: <<<'SQL'
-                    SELECT layout.fk_layout_mestre::text AS value, COALESCE(layout.pk::text, '') AS legacy_id
-                    FROM public.layout
-                    JOIN layout_empresa ON layout.pk = layout_empresa.fk_layoutimp
-                    LEFT JOIN public.layout master_layout
-                        ON master_layout.pk = layout.fk_layout_mestre
-                       AND master_layout.visivel = 1
-                       AND master_layout.tipo = 'IMP'
-                    WHERE layout.visivel = 1
-                      AND layout.tipo = 'IMP'
-                      AND layout.fk_layout_mestre IS NOT NULL
-                      AND master_layout.pk IS NULL
+                invalidRowsSql: <<<SQL
+                    SELECT DISTINCT layout.fk_layout_mestre::text AS value, layout.pk::text AS legacy_id
+                    from layout
+                    left JOIN layout layout_mestre ON layout.fk_layout_mestre = layout_mestre.pk
+                    where 
+                        layout.fk_layout_mestre is not null
+                        and layout_mestre.pk is null
+                SQL
+            ),
+        ];
+    }
+
+    /**
+     * Regras comuns aos layouts de importação, sobre as mesmas linhas que o source migra.
+     *
+     * @return array<int, array<string, string|null>>
+     */
+    private function importLayoutRules(LayoutSource $source, string $stringifiedCodes): array
+    {
+        $entity = $source->entity();
+        $from = $source->fromClause();
+
+        return [
+            $this->buildInvalidRowsRule(
+                entity: $entity,
+                table: 'layout',
+                rule: 'missing_layouts_imp_in_ccweb',
+                field: 'code',
+                invalidRowsSql: <<<SQL
+                    SELECT DISTINCT layout.pk || '-' || layout.nome AS value, layout.pk::text AS legacy_id
+                    {$from}
+                      AND layout.pk NOT IN ({$stringifiedCodes})
+                      AND (layout.pk < 1000 OR layout.pk > 5000)
+                SQL
+            ),
+            $this->buildInvalidRowsRule(
+                entity: $entity,
+                table: 'layout',
+                rule: 'missing_name',
+                field: 'name',
+                invalidRowsSql: <<<SQL
+                    SELECT DISTINCT 'nome vazio ou nulo' AS value, layout.pk::text AS legacy_id
+                    {$from}
+                      AND (layout.nome IS NULL OR TRIM(layout.nome) = '')
+                SQL
+            ),
+            $this->buildInvalidRowsRule(
+                entity: $entity,
+                table: 'layout',
+                rule: 'invalid_movement_type',
+                field: 'movement_type',
+                invalidRowsSql: <<<SQL
+                    SELECT DISTINCT COALESCE(INITCAP(layout.tipomovimento), '<null>') AS value, layout.pk::text AS legacy_id
+                    {$from}
+                      AND COALESCE(INITCAP(layout.tipomovimento), 'Ambos') NOT IN ('Ambos', 'Pagar', 'Receber')
+                SQL
+            ),
+            $this->buildInvalidRowsRule(
+                entity: $entity,
+                table: 'layout',
+                rule: 'invalid_sector',
+                field: 'sector',
+                invalidRowsSql: <<<SQL
+                    SELECT DISTINCT COALESCE(layout.setor::text, '<null>') AS value, layout.pk::text AS legacy_id
+                    {$from}
+                      AND layout.setor IS NOT NULL
+                      AND layout.setor NOT IN ('C', 'F')
                 SQL
             ),
         ];

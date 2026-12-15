@@ -54,7 +54,7 @@ class ReplicatedLayoutSource extends LayoutSource
         return $row;
     }
 
-    protected function fromClause(): string
+    public function fromClause(): string
     {
         return <<<'SQL'
             FROM public.layout

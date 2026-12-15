@@ -192,10 +192,11 @@ class LayoutSource extends AbstractLegacySource
     }
 
     /**
-     * FROM/JOIN/WHERE compartilhado por `sql()` e `countSql()`. Os JOINs repetem o
-     * layout por empresa e por filho: quem usa precisa do DISTINCT.
+     * FROM/JOIN/WHERE compartilhado por `sql()`, `countSql()` e pelas regras do
+     * `LegacyDuplicateValidationService`. Os JOINs repetem o layout por empresa e por
+     * filho: quem usa precisa do DISTINCT.
      */
-    protected function fromClause(): string
+    public function fromClause(): string
     {
         return <<<'SQL'
             FROM public.layout

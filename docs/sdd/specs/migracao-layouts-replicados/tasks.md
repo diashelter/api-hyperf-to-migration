@@ -276,3 +276,18 @@ completo. O CA5 fica pendente até o usuário executar os MVs; registrar assim, 
 verificado.
 **Dependências:** T1–T4.
 **Cobre Critério de Aceite:** RNF1 e RNF2 em banco local; CA5 pelo roteiro manual.
+
+## T6. Validação do legado por source (D5)
+
+**Status:** concluída (2026-12-15)
+**Objetivo:** incluída depois da T5, a pedido do usuário. Em `LegacyDuplicateValidationService`, montar as
+regras de layout de importação a partir do `fromClause()` de cada source e incluir a entidade
+`replicated_layouts`.
+**Critério de pronto:** `LegacyDuplicateValidationServiceTest.php` verde e regras executadas em Postgres
+local.
+**Dependências:** T4.
+**Cobre Critério de Aceite:** CA7.
+**Notas de execução:** `fromClause()` passou a público nos dois sources. `missing_layouts_imp_in_ccweb`
+não olhava `visivel`; agora só acusa layouts visíveis, os que são migrados. Dois testes do serviço já
+falhavam antes (as regras consultam `layouts_admin` ao serem montadas) e foram corrigidos com o mock do
+destino.

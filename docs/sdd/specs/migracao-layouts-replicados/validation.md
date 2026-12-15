@@ -91,6 +91,20 @@ Linhas devolvidas pelo `sql()` de cada source no banco temporário:
 Nenhum `legacy_id` aparece nos dois sources. O mestre `0` sai do SQL como `0` e vira `NULL` no
 `transformRow()` (teste `testTransformRowClearsEmptyReferenceWithoutLookup`).
 
+### T6 — 2026-12-15
+- Testes, pela trava, um arquivo por vez: `LegacyDuplicateValidationServiceTest.php` → 8 testes, 69
+  asserções, OK (antes da task: 6 testes, 2 com erro). `LayoutSourceTest.php` → 14 OK.
+  `ReplicatedLayoutSourceTest.php` → 13 OK.
+- `composer analyse`: só o erro já conhecido de `config/autoload/async_queue.php:36`.
+- SQL das 11 regras de layout em Postgres local, no banco temporário `tmp_validacao_layouts` (apagado no
+  fim): cada violação saiu na entidade esperada e contada uma vez, mesmo com o layout ligado a várias
+  empresas. `missing_reference_layout` acusou mestre inexistente, mestre que também é replicado e mestre 0.
+- Depois, o usuário simplificou `missing_reference_layout` para acusar só mestre inexistente. Refeito com a
+  versão final: `LegacyDuplicateValidationServiceTest.php` → 8 testes, 65 asserções, OK. Em Postgres local
+  ela acusou mestre inexistente (inclusive em layout invisível) e mestre 0, e não acusou mestre invisível
+  nem mestre que também é replicado. As outras 10 regras não mudaram.
+- Não verificado no banco legado remoto.
+
 ## manual-validation
 
 Validações manuais do usuário. O roteiro abaixo foi montado a partir dos RFs e CAs do spec. Quem
@@ -153,6 +167,15 @@ em memória.
 - **Esperado:** o andamento mostra a entidade `replicated_layouts`, sem erro. Num escopo já migrado pela
   versão antiga, os replicados existentes são pulados e continuam com `reference_layout` nulo: esta
   mudança não corrige registros antigos.
+- **Status:** pendente
+- **Data:** —
+- **Observações:** —
+
+### MV5. Verificação de duplicidades com layouts (RF9, CA7)
+- **Passos:** reiniciar o `migrator`. No Admin do conciliadorweb, em criar migração, informar um banco
+  legado e acionar a verificação de duplicidades.
+- **Esperado:** violações de mestres na entidade `layouts` e de replicados em `replicated_layouts`. Um
+  layout ligado a várias empresas conta uma vez.
 - **Status:** pendente
 - **Data:** —
 - **Observações:** —
