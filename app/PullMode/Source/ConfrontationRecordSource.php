@@ -85,8 +85,11 @@ class ConfrontationRecordSource extends AbstractLegacySource
                 "data"                                          AS "date",
                 fk_layoutimp                                    AS layout_code,
                 numdocumento                                    AS num_doc,
-                cd                                              AS debit_credit,
-                valor                                           AS "value",
+                COALESCE(cd, CASE WHEN valor < 0 THEN 'C' ELSE 'D' END) AS debit_credit,
+                CASE
+                    WHEN ABS(confrontos_itens.valor) < 10000000000000 THEN ABS(confrontos_itens.valor)
+                    ELSE 9999999999999
+                END                                              AS "value",
                 historico                                       AS history,
                 fornecedor                                      AS client_supplier,
                 banco                                           AS bank,
@@ -98,7 +101,7 @@ class ConfrontationRecordSource extends AbstractLegacySource
                 complemento                                     AS complement,
                 tipo                                            AS records_origin,
                 created_at,
-                valor_vinculado                                 AS conciliated_value,
+                ABS(valor_vinculado)                                 AS conciliated_value,
                 uuid                                            AS legacy_import_record_id
             FROM confrontos_itens
             WHERE fk_layoutimp <> 0

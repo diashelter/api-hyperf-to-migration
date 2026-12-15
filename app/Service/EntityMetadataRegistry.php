@@ -32,6 +32,7 @@ use App\PullMode\Source\PeopleSource;
 use App\PullMode\Source\PeopleVinculatedSource;
 use App\PullMode\Source\PlanItemSource;
 use App\PullMode\Source\PlanSource;
+use App\PullMode\Source\ReplicatedLayoutSource;
 use App\PullMode\Source\RuleSource;
 use App\PullMode\Source\RulesSharingSource;
 use App\PullMode\Source\UserCompanyRestrictionSource;
@@ -65,6 +66,7 @@ class EntityMetadataRegistry
             PlanSource::class,
             RulesSharingSource::class,
             LayoutSource::class,
+            ReplicatedLayoutSource::class,
 
             PlanItemSource::class,
             CompanySource::class,

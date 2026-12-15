@@ -38,9 +38,20 @@ use function Hyperf\Support\env;
 abstract class AbstractLegacySource
 {
     /**
-     * Identificador lógico usado em migration_id_mappings (ex.: "contracts").
+     * Identificador lógico da entidade (ex.: "contracts"). É a chave do andamento
+     * (`entity_progress`) e, por padrão, a do mapeamento de ids.
      */
     abstract public function entity(): string;
+
+    /**
+     * Nome usado em `migration_id_mappings`. Sobrescrever quando dois sources gravam
+     * na mesma tabela de destino: cada um mantém o próprio `entity()` e os dois
+     * compartilham este nome, para que as FKs e a deduplicação encontrem os registros.
+     */
+    public function idMappingEntity(): string
+    {
+        return $this->entity();
+    }
 
     /**
      * Tabela de destino em conciliador_web (ex.: "contracts").

@@ -56,6 +56,7 @@ class EntityMigrator
             return $this->runSpecialHandler($jobId, $source, $legacyConnection, $contractId);
         }
 
+        $mappingEntity = $source->idMappingEntity();
         $targetTable = $source->targetTable();
         $chunkSize = $source->chunkSize();
         $fkMap = $source->fkMap();
@@ -187,6 +188,7 @@ class EntityMigrator
             $parallel->add(function () use (
                 $source,
                 $entity,
+                $mappingEntity,
                 $targetTable,
                 $targetConnection,
                 $fkMap,
@@ -218,7 +220,7 @@ class EntityMigrator
 
                         [$batch, $skipped] = $this->recordPrepFilterDuplicates(
                             $this->idMappingService,
-                            $entity,
+                            $mappingEntity,
                             $batch,
                             $contractId
                         );
@@ -239,7 +241,7 @@ class EntityMigrator
                         );
 
                         if (! empty($reusedMappings)) {
-                            $this->idMappingService->storeBatch($entity, $reusedMappings, $contractId, $jobId);
+                            $this->idMappingService->storeBatch($mappingEntity, $reusedMappings, $contractId, $jobId);
                             $totals['skipped'] += count($reusedMappings);
                         }
 
@@ -283,7 +285,7 @@ class EntityMigrator
 
                             $insertedMappings = $this->mappingsForSuccessfulInserts($idMappings, $result);
                             if (! empty($insertedMappings)) {
-                                $this->idMappingService->storeBatch($entity, $insertedMappings, $contractId, $jobId);
+                                $this->idMappingService->storeBatch($mappingEntity, $insertedMappings, $contractId, $jobId);
                             }
                         }
 

@@ -12,11 +12,18 @@ declare(strict_types=1);
 
 namespace HyperfTest\Cases\Unit\Service;
 
+use App\PullMode\Source\LayoutSource;
+use App\PullMode\Source\ReplicatedLayoutSource;
 use App\Service\LegacyDuplicateValidationService;
 use HyperfTest\UnitTestCase;
 use Mockery;
+use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use ReflectionClass;
+
+use function Hyperf\Collection\collect;
 
 /**
  * @internal
@@ -66,12 +73,14 @@ final class LegacyDuplicateValidationServiceTest extends UnitTestCase
         $this->assertSame([], $payload['violations']);
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function testValidateExecutesRulesAndBuildsCompatibleViolationPayload(): void
     {
+        $db = $this->mockDbWithLayoutsAdmin();
         $service = new LegacyDuplicateValidationService();
         $ruleCount = count($this->serviceRules($service));
 
-        $db = Mockery::mock('alias:Hyperf\DbConnection\Db');
         $connection = Mockery::mock();
         $selectCalls = 0;
 
@@ -122,12 +131,14 @@ final class LegacyDuplicateValidationServiceTest extends UnitTestCase
         $this->assertSame(['1', '2', '3'], $payload['violations'][0]['samples'][0]['legacy_ids']);
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function testValidateIgnoresRulesWithoutSamples(): void
     {
+        $db = $this->mockDbWithLayoutsAdmin();
         $service = new LegacyDuplicateValidationService();
         $ruleCount = count($this->serviceRules($service));
 
-        $db = Mockery::mock('alias:Hyperf\DbConnection\Db');
         $connection = Mockery::mock();
 
         $db->shouldReceive('connection')
@@ -179,6 +190,61 @@ final class LegacyDuplicateValidationServiceTest extends UnitTestCase
         );
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testLayoutRulesCoverMastersAndReplicatedSeparately(): void
+    {
+        $rulesByEntity = [];
+        foreach ($this->layoutRules() as $rule) {
+            $rulesByEntity[$rule['entity']][] = $rule['rule'];
+        }
+
+        $this->assertSame([
+            'layouts' => [
+                'missing_layouts_imp_in_ccweb',
+                'missing_name',
+                'invalid_movement_type',
+                'invalid_sector',
+                'missing_layouts_exp_in_ccweb',
+                'duplicate_code',
+            ],
+            'replicated_layouts' => [
+                'missing_layouts_imp_in_ccweb',
+                'missing_name',
+                'invalid_movement_type',
+                'invalid_sector',
+                'missing_reference_layout',
+            ],
+        ], $rulesByEntity);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testImportLayoutRulesUseTheSameRowsAsTheSources(): void
+    {
+        $fromByEntity = [
+            'layouts' => (new LayoutSource())->fromClause(),
+            'replicated_layouts' => (new ReplicatedLayoutSource())->fromClause(),
+        ];
+        $checked = 0;
+
+        foreach ($this->layoutRules() as $rule) {
+            // Regras com query própria, que não seguem as linhas de um source.
+            if (in_array($rule['rule'], ['missing_layouts_exp_in_ccweb', 'duplicate_code', 'missing_reference_layout'], true)) {
+                continue;
+            }
+
+            foreach (['samples_sql', 'totals_sql'] as $key) {
+                $this->assertStringContainsString($fromByEntity[$rule['entity']], $rule[$key], $rule['rule']);
+                // Sem DISTINCT, os JOINs contariam o mesmo layout uma vez por empresa.
+                $this->assertStringContainsString('SELECT DISTINCT', $rule[$key], $rule['rule']);
+            }
+            ++$checked;
+        }
+
+        $this->assertSame(8, $checked);
+    }
+
     /**
      * @return array<int, array<string, string|null>>
      */
@@ -189,5 +255,36 @@ final class LegacyDuplicateValidationServiceTest extends UnitTestCase
         $method->setAccessible(true);
 
         return $method->invoke($service);
+    }
+
+    /**
+     * @return array<int, array<string, string|null>>
+     */
+    private function layoutRules(): array
+    {
+        $this->mockDbWithLayoutsAdmin();
+
+        return array_values(array_filter(
+            $this->serviceRules(new LegacyDuplicateValidationService()),
+            static fn (array $rule): bool => $rule['table'] === 'layout'
+        ));
+    }
+
+    /**
+     * As regras de layout consultam `layouts_admin` no destino ao serem montadas.
+     */
+    private function mockDbWithLayoutsAdmin(): MockInterface
+    {
+        $builder = Mockery::mock();
+        $builder->shouldReceive('where')->andReturnSelf();
+        $builder->shouldReceive('get')->andReturn(collect([(object) ['code' => 10, 'id' => 'uuid-10']]));
+
+        $destination = Mockery::mock();
+        $destination->shouldReceive('table')->with('layouts_admin')->andReturn($builder);
+
+        $db = Mockery::mock('alias:Hyperf\DbConnection\Db');
+        $db->shouldReceive('connection')->with('conciliador_web')->andReturn($destination);
+
+        return $db;
     }
 }
