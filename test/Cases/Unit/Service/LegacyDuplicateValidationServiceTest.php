@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace HyperfTest\Cases\Unit\Service;
 
+use App\PullMode\Source\CompanySource;
 use App\PullMode\Source\LayoutSource;
 use App\PullMode\Source\ReplicatedLayoutSource;
 use App\Service\LegacyDuplicateValidationService;
@@ -190,6 +191,72 @@ final class LegacyDuplicateValidationServiceTest extends UnitTestCase
         );
     }
 
+    public function testCompanyRulesKeepTheRulesInOrder(): void
+    {
+        $this->assertSame(
+            [
+                'invalid_cpf_cnpj',
+                'invalid_tax_regime',
+                'phone_too_long',
+                'phone_too_long',
+                'duplicate_code',
+                'missing_plan_reference',
+                'missing_rules_sharing_reference',
+            ],
+            array_column($this->companyRules(), 'rule')
+        );
+    }
+
+    public function testCompanyRulesFlagPhoneAndPhoneCellAboveTheLimit(): void
+    {
+        $phoneRules = array_values(array_filter(
+            $this->companyRules(),
+            static fn (array $rule): bool => $rule['rule'] === 'phone_too_long'
+        ));
+
+        $this->assertSame(['phone', 'phone_cell'], array_column($phoneRules, 'field'));
+
+        $legacyColumns = ['phone' => 'telefone', 'phone_cell' => 'celular'];
+        foreach ($phoneRules as $rule) {
+            $this->assertSame('companies', $rule['entity'], $rule['field']);
+            $this->assertSame('empresas', $rule['table'], $rule['field']);
+
+            foreach (['samples_sql', 'totals_sql'] as $key) {
+                $sql = $this->normalizeSql((string) $rule[$key]);
+
+                $this->assertStringContainsString('pk <> 0', $sql, $rule['field']);
+                $this->assertStringContainsString(') > 15', $sql, $rule['field']);
+                $this->assertStringContainsString("SELECT {$legacyColumns[$rule['field']]} AS value", $sql, $rule['field']);
+            }
+        }
+    }
+
+    public function testCompanyPhoneRulesUseTheSameCleanupAsTheSource(): void
+    {
+        $rulesByField = [];
+        foreach ($this->companyRules() as $rule) {
+            if ($rule['rule'] === 'phone_too_long') {
+                $rulesByField[$rule['field']] = $rule;
+            }
+        }
+
+        $sourceSql = (new CompanySource())->sql();
+        foreach (['phone', 'phone_cell'] as $field) {
+            preg_match('/^\s*(.+?)\s+AS\s+' . $field . ',\s*$/m', $sourceSql, $matches);
+            $expression = $this->normalizeSql($matches[1] ?? '');
+
+            $this->assertStringContainsString('REGEXP_REPLACE(', $expression, $field);
+            $this->assertArrayHasKey($field, $rulesByField);
+            foreach (['samples_sql', 'totals_sql'] as $key) {
+                $this->assertStringContainsString(
+                    "LENGTH({$expression}) > 15",
+                    $this->normalizeSql((string) $rulesByField[$field][$key]),
+                    "{$field} {$key}"
+                );
+            }
+        }
+    }
+
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
     public function testLayoutRulesCoverMastersAndReplicatedSeparately(): void
@@ -284,6 +351,24 @@ final class LegacyDuplicateValidationServiceTest extends UnitTestCase
             ['invalid_type', 'invalid_records_total', 'missing_created_at'],
             array_column($analyticsRules, 'rule')
         );
+    }
+
+    /**
+     * @return array<int, array<string, string|null>>
+     */
+    private function companyRules(): array
+    {
+        $service = new LegacyDuplicateValidationService();
+        $reflection = new ReflectionClass($service);
+        $method = $reflection->getMethod('companyRules');
+        $method->setAccessible(true);
+
+        return $method->invoke($service);
+    }
+
+    private function normalizeSql(string $sql): string
+    {
+        return trim((string) preg_replace('/\s+/', ' ', $sql));
     }
 
     /**

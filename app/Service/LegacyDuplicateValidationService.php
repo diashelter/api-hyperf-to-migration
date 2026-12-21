@@ -22,6 +22,11 @@ class LegacyDuplicateValidationService
 
     private const SAMPLE_LEGACY_IDS_LIMIT = 10;
 
+    /**
+     * Espelha o tamanho de `companies.phone` e `companies.phone_cell` (varchar(15)) no conciliadorweb.
+     */
+    private const COMPANY_PHONE_MAX_LENGTH = 15;
+
     private const UUID_PATTERN = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 
     /**
@@ -431,6 +436,8 @@ class LegacyDuplicateValidationService
                       AND COALESCE(INITCAP(tributacao), 'Outros') NOT IN ('Lucro Real', 'Lucro Presumido', 'Simples Nacional', 'Outros')
                 SQL
             ),
+            $this->buildCompanyPhoneTooLongRule('phone', 'telefone'),
+            $this->buildCompanyPhoneTooLongRule('phone_cell', 'celular'),
             $this->buildDuplicateRule(
                 entity: 'companies',
                 table: 'empresas',
@@ -472,6 +479,30 @@ class LegacyDuplicateValidationService
                 SQL
             ),
         ];
+    }
+
+    /**
+     * Telefone ou celular que, só com os números (a mesma limpeza do `CompanySource`), não cabe na coluna
+     * do destino. O valor da amostra é o original do legado.
+     *
+     * @return array<string, string|null>
+     */
+    private function buildCompanyPhoneTooLongRule(string $field, string $legacyColumn): array
+    {
+        $maxLength = self::COMPANY_PHONE_MAX_LENGTH;
+
+        return $this->buildInvalidRowsRule(
+            entity: 'companies',
+            table: 'empresas',
+            rule: 'phone_too_long',
+            field: $field,
+            invalidRowsSql: <<<SQL
+                SELECT {$legacyColumn} AS value, COALESCE(pk::text, '') AS legacy_id
+                FROM empresas
+                WHERE pk <> 0
+                  AND LENGTH(REGEXP_REPLACE({$legacyColumn}, '[^0-9]', '', 'g')) > {$maxLength}
+            SQL
+        );
     }
 
     /**
