@@ -118,7 +118,19 @@ class MigrationOrchestrator
                     (int) ($result['skipped'] ?? 0)
                 ));
 
-                if ($this->shouldAbortAfterEntity($entity, $resultStatus, $failed)) {
+                $shouldAbort = $this->shouldAbortAfterEntity($entity, $resultStatus, $failed);
+
+                // Entidade com falhas que não aborta o job: o motivo vai para o log (no abort, o error abaixo já cobre).
+                if (isset($errorSummary[$entity]) && ! $shouldAbort) {
+                    $this->logger->error(sprintf(
+                        '[job %s] entity %s finished with errors: %s',
+                        $jobId,
+                        $entity,
+                        $errorSummary[$entity]
+                    ));
+                }
+
+                if ($shouldAbort) {
                     $message = $this->criticalEntityFailureMessage($entity, $errorSummary[$entity] ?? null);
                     $this->jobService->markFailed($jobId, $message);
                     $this->logger->error("[job {$jobId}] {$message}");

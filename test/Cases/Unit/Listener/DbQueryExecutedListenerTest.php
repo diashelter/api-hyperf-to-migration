@@ -29,6 +29,14 @@ use Psr\Log\LoggerInterface;
 #[CoversClass(DbQueryExecutedListener::class)]
 final class DbQueryExecutedListenerTest extends UnitTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Os testes abaixo descrevem o modo ligado (log SQL completo); os de flag desligada sobrescrevem.
+        $this->setEnvValue('FULL_LOG_APPLICATION', 'true');
+    }
+
     public function testListenReturnsTheQueryExecutedEvent(): void
     {
         $listener = $this->createListener($this->createStub(LoggerInterface::class));
@@ -103,6 +111,67 @@ final class DbQueryExecutedListenerTest extends UnitTestCase
 
         $listener->process(
             new QueryExecuted('select 1', [], 1.0, $this->createConnection())
+        );
+    }
+
+    /**
+     * Alvo: T2 — sem FULL_LOG_APPLICATION no ambiente, o log SQL fica desligado (padrão false).
+     */
+    public function testProcessDoesNotLogWhenFullLogApplicationIsNotSet(): void
+    {
+        $this->setEnvValue('FULL_LOG_APPLICATION', null);
+
+        $this->assertListenerDoesNotLog();
+    }
+
+    /**
+     * Alvo: T2.
+     */
+    public function testProcessDoesNotLogWhenFullLogApplicationIsFalse(): void
+    {
+        $this->setEnvValue('FULL_LOG_APPLICATION', 'false');
+
+        $this->assertListenerDoesNotLog();
+    }
+
+    /**
+     * Alvo: T2 — valor que não é booleano conta como desligado.
+     */
+    public function testProcessDoesNotLogWhenFullLogApplicationIsInvalid(): void
+    {
+        $this->setEnvValue('FULL_LOG_APPLICATION', 'talvez');
+
+        $this->assertListenerDoesNotLog();
+    }
+
+    /**
+     * Alvo: T2 — '1' liga o log SQL como 'true'.
+     */
+    public function testProcessLogsWhenFullLogApplicationIsOne(): void
+    {
+        $this->setEnvValue('FULL_LOG_APPLICATION', '1');
+
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('info')
+            ->with("[1] select * from users where id = '1'");
+
+        $listener = $this->createListener($logger);
+
+        $listener->process(
+            new QueryExecuted('select * from users where id = ?', [1], 1.0, $this->createConnection())
+        );
+    }
+
+    private function assertListenerDoesNotLog(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->never())->method('info');
+
+        $listener = $this->createListener($logger);
+
+        $listener->process(
+            new QueryExecuted('select * from users where id = ?', [1], 1.0, $this->createConnection())
         );
     }
 

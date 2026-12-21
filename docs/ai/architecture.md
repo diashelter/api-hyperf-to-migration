@@ -475,7 +475,8 @@ regime (a cada minuto, um servidor só).
   - a tarefa liga `DbQueryExecutedListener::SKIP_LOG_CONTEXT_KEY` no `Context` da corrotina durante o
     seed (removida num `finally`), e o `DbQueryExecutedListener` não grava essas queries no canal
     `sql` (cada seed seriam ~200 KB no `hyperf.log`). O comando manual, as migrações e o resto da
-    aplicação continuam logando SQL normalmente.
+    aplicação só logam SQL com `FULL_LOG_APPLICATION=true` (ver `workflows.md`); a flag de skip do
+    seed continua valendo mesmo com o log SQL ligado.
 
 `roles`, `status` e `permissions` continuam manuais (comando acima), assim como um seed imediato de
 `layouts_admin` quando não se quer esperar o próximo minuto.

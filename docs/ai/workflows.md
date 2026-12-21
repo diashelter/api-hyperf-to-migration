@@ -13,9 +13,17 @@ docker compose logs -f migrator               # tail dos logs da API
 docker compose logs -f migrator-postgres      # tail do banco
 ```
 
-O log da aplicação (inclusive o SQL do canal `sql`) fica em `runtime/logs/hyperf-AAAA-MM-DD.log`,
-um arquivo por dia (`RotatingFileHandler`, `config/autoload/logger.php`). Os últimos
-`LOG_MAX_FILES` dias são mantidos (padrão 7); os mais antigos são apagados na virada do dia.
+O log da aplicação fica em `runtime/logs/hyperf-AAAA-MM-DD.log`, um arquivo por dia
+(`RotatingFileHandler`, `config/autoload/logger.php`). Os últimos `LOG_MAX_FILES` dias são mantidos
+(padrão 7); os mais antigos são apagados na virada do dia.
+
+Por padrão, o log de uma migração tem o resultado de cada entidade (`starting entity X` e
+`entity X done: status=… inserted=… failed=… skipped=…`), warnings e erros — inclusive um `error`
+`entity X finished with errors: <motivo>` quando a entidade termina com falhas sem abortar o job.
+O SQL de cada query (canal `sql`, gravado pelo `DbQueryExecutedListener`) só entra com
+`FULL_LOG_APPLICATION=true` no `.env`; a flag é lida no boot, então ligar ou desligar exige
+`docker restart conciliador-migrator conciliador-migrator-worker`. Use só para diagnóstico: numa
+migração com centenas de milhares de `import_records`, o log SQL passa de 600 MB.
 
 ---
 
