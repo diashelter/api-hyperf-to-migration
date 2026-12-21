@@ -120,6 +120,7 @@ class LegacyDuplicateValidationService
             ...$this->confrontationConciliationRules(),
             ...$this->userCompanyRestrictionRules(),
             ...$this->openFinanceRules(),
+            ...$this->analyticsRules(),
         ];
 
         return $rules;
@@ -1198,6 +1199,55 @@ class LegacyDuplicateValidationService
                       AND itemid IS NOT NULL
                       AND account IS NOT NULL
                       AND layout.pk IS NULL
+                SQL
+            ),
+        ];
+    }
+
+    /**
+     * Linhas de `hist` que o `AnalyticsSource` não migra (tipo fora de imp/exp)
+     * ou que quebrariam o chunk no destino (`records_count` nulo ou negativo),
+     * e linhas sem `inclusao`, que migrariam com a data da migração.
+     *
+     * @return array<int, array<string, string|null>>
+     */
+    private function analyticsRules(): array
+    {
+        return [
+            $this->buildInvalidRowsRule(
+                entity: 'analytics',
+                table: 'hist',
+                rule: 'invalid_type',
+                field: 'type',
+                invalidRowsSql: <<<'SQL'
+                    SELECT COALESCE(tipo::text, '(nulo)') AS value, pk::text AS legacy_id
+                    FROM hist
+                    WHERE tipo IS NULL
+                       OR LOWER(tipo) NOT IN ('imp', 'exp')
+                SQL
+            ),
+            $this->buildInvalidRowsRule(
+                entity: 'analytics',
+                table: 'hist',
+                rule: 'invalid_records_total',
+                field: 'records_count',
+                invalidRowsSql: <<<'SQL'
+                    SELECT COALESCE(lancamentos::text, '(nulo)') AS value, pk::text AS legacy_id
+                    FROM hist
+                    WHERE LOWER(tipo) IN ('imp', 'exp')
+                      AND (lancamentos IS NULL OR lancamentos < 0)
+                SQL
+            ),
+            $this->buildInvalidRowsRule(
+                entity: 'analytics',
+                table: 'hist',
+                rule: 'missing_created_at',
+                field: 'created_at',
+                invalidRowsSql: <<<'SQL'
+                    SELECT 'inclusao nula' AS value, pk::text AS legacy_id
+                    FROM hist
+                    WHERE LOWER(tipo) IN ('imp', 'exp')
+                      AND inclusao IS NULL
                 SQL
             ),
         ];

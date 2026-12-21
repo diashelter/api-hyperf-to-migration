@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\PullMode\Source\AbstractLegacySource;
+use App\PullMode\Source\AnalyticsSource;
 use App\PullMode\Source\CompanyLayoutFixedAccountSource;
 use App\PullMode\Source\CompanyLayoutSource;
 use App\PullMode\Source\CompanySource;
@@ -90,6 +91,8 @@ class EntityMetadataRegistry
             ConfrontationSource::class,
             ConfrontationRecordSource::class,
             ConfrontationConciliationSource::class,
+
+            AnalyticsSource::class,
         ];
     }
 

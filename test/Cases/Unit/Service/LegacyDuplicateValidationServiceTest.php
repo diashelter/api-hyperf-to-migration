@@ -245,6 +245,47 @@ final class LegacyDuplicateValidationServiceTest extends UnitTestCase
         $this->assertSame(8, $checked);
     }
 
+    public function testAnalyticsRulesCheckHistRowsTheSourceCannotMigrate(): void
+    {
+        $service = new LegacyDuplicateValidationService();
+        $reflection = new ReflectionClass($service);
+        $method = $reflection->getMethod('analyticsRules');
+        $method->setAccessible(true);
+
+        $rules = $method->invoke($service);
+
+        $this->assertSame(
+            ['invalid_type', 'invalid_records_total', 'missing_created_at'],
+            array_column($rules, 'rule')
+        );
+        foreach ($rules as $rule) {
+            $this->assertSame('analytics', $rule['entity'], $rule['rule']);
+            $this->assertSame('hist', $rule['table'], $rule['rule']);
+        }
+        $this->assertStringContainsString('tipo IS NULL', $rules[0]['samples_sql']);
+        $this->assertStringContainsString("LOWER(tipo) NOT IN ('imp', 'exp')", $rules[0]['samples_sql']);
+        $this->assertStringContainsString('lancamentos IS NULL', $rules[1]['samples_sql']);
+        $this->assertStringContainsString('lancamentos < 0', $rules[1]['samples_sql']);
+        $this->assertStringContainsString('inclusao IS NULL', $rules[2]['samples_sql']);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testRulesIncludeAnalyticsRules(): void
+    {
+        $this->mockDbWithLayoutsAdmin();
+
+        $analyticsRules = array_values(array_filter(
+            $this->serviceRules(new LegacyDuplicateValidationService()),
+            static fn (array $rule): bool => $rule['entity'] === 'analytics'
+        ));
+
+        $this->assertSame(
+            ['invalid_type', 'invalid_records_total', 'missing_created_at'],
+            array_column($analyticsRules, 'rule')
+        );
+    }
+
     /**
      * @return array<int, array<string, string|null>>
      */

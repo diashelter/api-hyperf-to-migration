@@ -321,6 +321,7 @@ Ordem atual em `EntityMetadataRegistry::sources()`:
 | 8 | `PlanItemSource` | `plan_items` | `pcontasconc_item` | `plan_items` | Keyset pagination; não possui `contract_id` |
 | 9 | `CompanySource` | `companies` | `empresas` | `companies` | Depende de `contracts`, `plans`, `rules_sharings` |
 | 10 | `CompanyLayoutSource` | `company_layout` | `layout_empresa` + `layout` | `company_layout` | Depende de `companies`, `layouts`, `layouts_admin`; não possui `contract_id` |
+| última | `AnalyticsSource` | `analytics` | `hist` (+ `empresas`, `layout`, `usuarios`) | `analytics` | Usuário, empresa e layout resolvidos no `transformRow()` com nome do legado ou `DESCONHECIDO` quando não mapeados; `contract_name` lido uma vez por conexão no `paginate()` |
 
 ### Export layouts
 
