@@ -47,7 +47,7 @@ class CompanySource extends AbstractLegacySource
                 codigoexterno                                       AS external_code,
                 razaosocial                                         AS corporate_name,
                 LEFT(REGEXP_REPLACE(cnpj, '[^0-9]', '', 'g'), 14)   AS cpf_cnpj,
-                telefone                                            AS phone,
+                REGEXP_REPLACE(telefone, '[^0-9]', '', 'g')         AS phone,
                 endereco                                            AS street,
                 numero                                              AS "number",
                 complemento                                         AS complement,
@@ -55,7 +55,7 @@ class CompanySource extends AbstractLegacySource
                 cep                                                 AS zipcode,
                 uf                                                  AS "state",
                 ramoatividade                                       AS activity_branch,
-                celular                                             AS phone_cell,
+                REGEXP_REPLACE(celular, '[^0-9]', '', 'g')          AS phone_cell,
                 email                                               AS email,
                 CURRENT_DATABASE()                                  AS legacy_contract_id,
                 CASE WHEN fk_pcontasconc = 0 THEN NULL

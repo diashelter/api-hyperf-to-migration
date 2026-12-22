@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace HyperfTest\Cases\Unit\Service;
 
 use App\PullMode\Source\AbstractLegacySource;
+use App\PullMode\Source\AnalyticsSource;
 use App\PullMode\Source\ReplicatedLayoutSource;
 use App\Service\EntityMigrator;
 use App\Service\IdMappingService;
@@ -47,6 +48,14 @@ final class EntityMigratorTest extends UnitTestCase
     private const MASTER_UUID = '01981a00-0000-7000-8000-0000000000a1';
 
     private const REPLICATED_UUID = '01981a00-0000-7000-8000-0000000000b1';
+
+    private const ANALYTICS_UUID = '01981a00-0000-7000-8000-0000000000d1';
+
+    private const USER_UUID = '01981a00-0000-7000-8000-0000000000e1';
+
+    private const COMPANY_UUID = '01981a00-0000-7000-8000-0000000000e2';
+
+    private const LAYOUT_UUID = '01981a00-0000-7000-8000-0000000000e3';
 
     public function testFilterExistingContractUserRecordsSkipsExistingAndRepeatedPairs(): void
     {
@@ -391,6 +400,99 @@ final class EntityMigratorTest extends UnitTestCase
         $this->assertSame(['replicated_layouts'], array_values(array_unique($calls['updateEntityProgress'])));
     }
 
+    public function testMigrateInsertsAnalyticsRowWithDestinationColumnsOnly(): void
+    {
+        [$totals, $calls] = $this->runMigrate($this->createAnalyticsSource(), [
+            'users' => ['3' => self::USER_UUID],
+            'companies' => ['280' => self::COMPANY_UUID],
+            'layouts' => ['20' => self::LAYOUT_UUID],
+        ]);
+
+        $this->assertSame('completed', $totals['status'], $totals['error_message'] ?? '');
+        $this->assertSame(1, $totals['inserted']);
+        $this->assertCount(1, $calls['insertBatch']);
+
+        $record = $calls['insertBatch'][0];
+        $this->assertSame(self::CONTRACT_UUID, $record['contract_id']);
+        $this->assertSame(765, $record['records_count']);
+        $this->assertSame('IMP', $record['type']);
+        $this->assertSame(self::USER_UUID, $record['user_id']);
+        $this->assertSame(self::COMPANY_UUID, $record['company_id']);
+        $this->assertSame(self::LAYOUT_UUID, $record['layout_id']);
+        $this->assertSame('JOAO DA SILVA', $record['user_name']);
+        $this->assertSame('PLUSTECH COMERCIO LTDA', $record['company_name']);
+        $this->assertSame('EXTRATO BANCO DO BRASIL', $record['layout_name']);
+        $this->assertSame('PLUSTECH TECNOLOGIA', $record['contract_name']);
+        $this->assertFalse($record['user_is_support']);
+        $this->assertMatchesRegularExpression(
+            '/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/',
+            $record['id']
+        );
+        $this->assertSame([], array_filter(
+            array_keys($record),
+            static fn (string $key): bool => str_starts_with($key, 'legacy_')
+        ));
+        $this->assertSame(['analytics'], $calls['storeBatch']);
+    }
+
+    public function testMigrateSkipsAnalyticsRowAlreadyMapped(): void
+    {
+        $db = Mockery::mock('alias:Hyperf\DbConnection\Db');
+        $builder = Mockery::mock();
+
+        $db->shouldReceive('connection')->once()->with('conciliador_web')->andReturn($builder);
+        $builder->shouldReceive('table')->once()->with('analytics')->andReturnSelf();
+        $builder->shouldReceive('whereIn')->once()->with('id', [self::ANALYTICS_UUID])->andReturnSelf();
+        $builder->shouldReceive('pluck')->once()->with('id')->andReturn(new Collection([self::ANALYTICS_UUID]));
+
+        [$totals, $calls] = $this->runMigrate(
+            $this->createAnalyticsSource(),
+            ['analytics' => ['51' => self::ANALYTICS_UUID]]
+        );
+
+        $this->assertSame('completed', $totals['status'], $totals['error_message'] ?? '');
+        $this->assertSame(1, $totals['skipped']);
+        $this->assertSame(0, $totals['inserted']);
+        $this->assertSame([], $calls['insertBatch']);
+        $this->assertSame([], $calls['storeBatch']);
+    }
+
+    /**
+     * `AnalyticsSource` com a linha 51 da amostra de `hist` já no formato do
+     * `paginate` (com `contract_name` preenchido), sem acesso ao banco legado.
+     */
+    private function createAnalyticsSource(): AnalyticsSource
+    {
+        return new class extends AnalyticsSource {
+            public function count(string $connection): ?int
+            {
+                return 1;
+            }
+
+            public function paginate(string $connection, ?string $lastId, int $limit): array
+            {
+                return $lastId === null
+                    ? [[
+                        'legacy_id' => 51,
+                        'legacy_contract_id' => 'cont_acessus',
+                        'legacy_company_id' => 280,
+                        'legacy_layout_id' => 20,
+                        'legacy_user_id' => 3,
+                        'contract_name' => 'Plustech Tecnologia',
+                        'company_name' => 'Plustech Comercio Ltda',
+                        'layout_name' => 'Extrato Banco do Brasil',
+                        'user_name' => 'Joao da Silva',
+                        'user_is_support' => false,
+                        'records_count' => 765,
+                        'type' => 'IMP',
+                        'created_at' => '2024-12-17 16:38:50.590',
+                        'updated_at' => '2024-12-17 16:39:05.286',
+                    ]]
+                    : [];
+            }
+        };
+    }
+
     /**
      * Source com linhas fixas, gravando em `layouts`, sem acesso ao banco legado.
      *
@@ -519,7 +621,7 @@ final class EntityMigratorTest extends UnitTestCase
         $this->injectProperty($migrator, 'jobService', $jobService);
         $this->injectProperty($migrator, 'insertService', $insertService);
 
-        if ($source instanceof ReplicatedLayoutSource) {
+        if ($source instanceof ReplicatedLayoutSource || $source instanceof AnalyticsSource) {
             $this->injectProperty($source, 'idMappingService', $idMappingService);
         }
 

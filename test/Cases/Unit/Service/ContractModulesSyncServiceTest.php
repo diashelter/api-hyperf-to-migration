@@ -44,6 +44,10 @@ final class ContractModulesSyncServiceTest extends UnitTestCase
 
     private const CNPJ_FORMATTED = '11.222.333/0001-81';
 
+    private const CPF_DIGITS = '12345678909';
+
+    private const CPF_FORMATTED = '123.456.789-09';
+
     private const SECRET = 'secret-fake';
 
     private const TOKEN = 'token-fake';
@@ -421,12 +425,48 @@ final class ContractModulesSyncServiceTest extends UnitTestCase
         $this->assertCount(0, $this->calls);
     }
 
-    public function testSyncFailsWhenContractCnpjDoesNotHaveFourteenDigits(): void
+    /**
+     * O Manager só aceita a chave `cnpj` na query; o CPF vai nela, formatado como CPF.
+     */
+    public function testSyncSendsFormattedCpfAsCnpjWhenContractHasCpf(): void
     {
-        $service = $this->createService([], null, cpfCnpj: '123.456.789-09');
+        $other = ['cnpj' => '987.654.321-00', 'belvo' => 0, 'confronto' => 'Não', 'empresas_contr' => 1];
+        $matching = ['cnpj' => self::CPF_FORMATTED, 'belvo' => 1, 'confronto' => 'Sim', 'empresas_contr' => self::COMPANY_COUNT];
 
-        $this->assertSyncFailsWith($service, 'Contract CNPJ must have exactly 14 digits.');
+        $service = $this->createService(
+            [$this->tokenResponse(), $this->clientsResponse([$other, $matching])],
+            ['has_open_finance_module' => true, 'has_confrontation_module' => true, 'company_count' => self::COMPANY_COUNT],
+            cpfCnpj: self::CPF_FORMATTED,
+        );
+
+        $service->sync(self::SCOPE);
+
+        $this->assertCount(2, $this->calls);
+        $this->assertSame(['cnpj' => self::CPF_FORMATTED], $this->calls[1][1]['query']);
+    }
+
+    #[DataProvider('invalidCpfCnpjLengthProvider')]
+    public function testSyncFailsWhenContractCpfCnpjDoesNotHaveElevenOrFourteenDigits(string $cpfCnpj): void
+    {
+        $service = $this->createService([], null, cpfCnpj: $cpfCnpj);
+
+        $this->assertSyncFailsWith($service, 'Contract CPF/CNPJ must have exactly 11 or 14 digits.');
         $this->assertCount(0, $this->calls);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function invalidCpfCnpjLengthProvider(): array
+    {
+        return [
+            'vazio' => [''],
+            'só pontuação' => ['../-'],
+            '10 dígitos' => ['123.456.789-0'],
+            '12 dígitos' => ['123.456.789-012'],
+            '13 dígitos' => ['11.222.333/0001-8'],
+            '15 dígitos' => ['11.222.333/0001-812'],
+        ];
     }
 
     /**
@@ -489,7 +529,7 @@ final class ContractModulesSyncServiceTest extends UnitTestCase
     }
 
     /**
-     * Falha esperada com a mensagem exata, sem nenhum secret, token, CNPJ ou dado pessoal (CA8).
+     * Falha esperada com a mensagem exata, sem nenhum secret, token, CPF/CNPJ ou dado pessoal (CA8).
      */
     private function assertSyncFailsWith(ContractModulesSyncService $service, string $expectedMessage): void
     {
@@ -498,7 +538,7 @@ final class ContractModulesSyncServiceTest extends UnitTestCase
         } catch (RuntimeException $e) {
             $this->assertSame($expectedMessage, $e->getMessage());
 
-            foreach ([self::SECRET, self::TOKEN, self::EMAIL, self::PHONE, self::CNPJ_FORMATTED, self::CNPJ_DIGITS] as $sensitive) {
+            foreach ([self::SECRET, self::TOKEN, self::EMAIL, self::PHONE, self::CNPJ_FORMATTED, self::CNPJ_DIGITS, self::CPF_FORMATTED, self::CPF_DIGITS] as $sensitive) {
                 $this->assertStringNotContainsString($sensitive, $e->getMessage());
             }
 

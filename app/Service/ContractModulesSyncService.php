@@ -26,7 +26,7 @@ use function Hyperf\Support\env;
 /**
  * Lê no Manager, numa única chamada, os módulos contratados pelo cliente (Open Finance / Confronto)
  * e a quantidade de empresas contratadas, e grava no contrato migrado. Mensagens de erro nunca levam
- * secret, token, CNPJ nem trecho do corpo da resposta (que traz dados pessoais).
+ * secret, token, CPF/CNPJ nem trecho do corpo da resposta (que traz dados pessoais).
  */
 class ContractModulesSyncService
 {
@@ -59,14 +59,15 @@ class ContractModulesSyncService
             throw new RuntimeException(sprintf("Contract '%s' was not found in conciliador_web.", $contractId));
         }
 
-        $cnpj = $this->formatCnpj(preg_replace('/\D+/', '', (string) $cpfCnpj) ?? '');
+        // O Manager só aceita a chave `cnpj`; um CPF vai nela, formatado como CPF.
+        $document = $this->formatCpfCnpj(preg_replace('/\D+/', '', (string) $cpfCnpj) ?? '');
 
         $client = $this->guzzleClientFactory->create(['timeout' => (float) env('MANAGER_API_TIMEOUT', 5.0)]);
         $baseUrl = $this->baseUrl();
 
         $token = $this->fetchToken($client, $baseUrl, $secret);
-        $payload = $this->fetchClientPayload($client, $baseUrl, $token, $cnpj);
-        $fields = $this->resolveModules($this->pickClient($payload, $cnpj));
+        $payload = $this->fetchClientPayload($client, $baseUrl, $token, $document);
+        $fields = $this->resolveModules($this->pickClient($payload, $document));
 
         Db::connection('conciliador_web')
             ->table('contracts')
@@ -90,20 +91,26 @@ class ContractModulesSyncService
         return $baseUrl;
     }
 
-    private function formatCnpj(string $digits): string
+    private function formatCpfCnpj(string $digits): string
     {
-        if (strlen($digits) !== 14) {
-            throw new RuntimeException('Contract CNPJ must have exactly 14 digits.');
-        }
-
-        return sprintf(
-            '%s.%s.%s/%s-%s',
-            substr($digits, 0, 2),
-            substr($digits, 2, 3),
-            substr($digits, 5, 3),
-            substr($digits, 8, 4),
-            substr($digits, 12, 2),
-        );
+        return match (strlen($digits)) {
+            11 => sprintf(
+                '%s.%s.%s-%s',
+                substr($digits, 0, 3),
+                substr($digits, 3, 3),
+                substr($digits, 6, 3),
+                substr($digits, 9, 2),
+            ),
+            14 => sprintf(
+                '%s.%s.%s/%s-%s',
+                substr($digits, 0, 2),
+                substr($digits, 2, 3),
+                substr($digits, 5, 3),
+                substr($digits, 8, 4),
+                substr($digits, 12, 2),
+            ),
+            default => throw new RuntimeException('Contract CPF/CNPJ must have exactly 11 or 14 digits.'),
+        };
     }
 
     private function fetchToken(Client $client, string $baseUrl, string $secret): string
@@ -127,11 +134,11 @@ class ContractModulesSyncService
      *
      * @return array<mixed>
      */
-    private function fetchClientPayload(Client $client, string $baseUrl, string $token, string $cnpj): array
+    private function fetchClientPayload(Client $client, string $baseUrl, string $token, string $document): array
     {
         return $this->requestJson($client, 'GET', $baseUrl . '/api/clientes', [
             'http_errors' => false,
-            'query' => ['cnpj' => $cnpj],
+            'query' => ['cnpj' => $document],
             'headers' => [
                 'Authorization' => 'Bearer ' . $token,
                 'Accept' => 'application/json',
@@ -176,7 +183,7 @@ class ContractModulesSyncService
      * @param array<mixed> $payload
      * @return array<mixed>
      */
-    private function pickClient(array $payload, string $cnpj): array
+    private function pickClient(array $payload, string $document): array
     {
         $apiStatus = $payload['api_status'] ?? null;
         $clients = $payload['data'] ?? null;
@@ -186,7 +193,7 @@ class ContractModulesSyncService
         }
 
         foreach ($clients as $client) {
-            if (is_array($client) && ($client['cnpj'] ?? null) === $cnpj) {
+            if (is_array($client) && ($client['cnpj'] ?? null) === $document) {
                 return $client;
             }
         }

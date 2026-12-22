@@ -62,6 +62,13 @@ MIGRATION_RATE_LIMIT=60          # req/min padrão
 MIGRATION_BULK_RATE_LIMIT=30     # req/min endpoints de alto volume
 ```
 
+**Log** (detalhes em `workflows.md`, seção "Infraestrutura"):
+
+```env
+LOG_MAX_FILES=7                  # dias de runtime/logs/hyperf-AAAA-MM-DD.log mantidos
+FULL_LOG_APPLICATION=false       # true grava toda query SQL no canal sql
+```
+
 **Auditoria (legado, fluxo push-mode):**
 
 ```env

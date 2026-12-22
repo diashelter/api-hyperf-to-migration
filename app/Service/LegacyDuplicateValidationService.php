@@ -22,6 +22,11 @@ class LegacyDuplicateValidationService
 
     private const SAMPLE_LEGACY_IDS_LIMIT = 10;
 
+    /**
+     * Espelha o tamanho de `companies.phone` e `companies.phone_cell` (varchar(15)) no conciliadorweb.
+     */
+    private const COMPANY_PHONE_MAX_LENGTH = 15;
+
     private const UUID_PATTERN = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 
     /**
@@ -120,6 +125,7 @@ class LegacyDuplicateValidationService
             ...$this->confrontationConciliationRules(),
             ...$this->userCompanyRestrictionRules(),
             ...$this->openFinanceRules(),
+            ...$this->analyticsRules(),
         ];
 
         return $rules;
@@ -430,6 +436,8 @@ class LegacyDuplicateValidationService
                       AND COALESCE(INITCAP(tributacao), 'Outros') NOT IN ('Lucro Real', 'Lucro Presumido', 'Simples Nacional', 'Outros')
                 SQL
             ),
+            $this->buildCompanyPhoneTooLongRule('phone', 'telefone'),
+            $this->buildCompanyPhoneTooLongRule('phone_cell', 'celular'),
             $this->buildDuplicateRule(
                 entity: 'companies',
                 table: 'empresas',
@@ -471,6 +479,30 @@ class LegacyDuplicateValidationService
                 SQL
             ),
         ];
+    }
+
+    /**
+     * Telefone ou celular que, só com os números (a mesma limpeza do `CompanySource`), não cabe na coluna
+     * do destino. O valor da amostra é o original do legado.
+     *
+     * @return array<string, string|null>
+     */
+    private function buildCompanyPhoneTooLongRule(string $field, string $legacyColumn): array
+    {
+        $maxLength = self::COMPANY_PHONE_MAX_LENGTH;
+
+        return $this->buildInvalidRowsRule(
+            entity: 'companies',
+            table: 'empresas',
+            rule: 'phone_too_long',
+            field: $field,
+            invalidRowsSql: <<<SQL
+                SELECT {$legacyColumn} AS value, COALESCE(pk::text, '') AS legacy_id
+                FROM empresas
+                WHERE pk <> 0
+                  AND LENGTH(REGEXP_REPLACE({$legacyColumn}, '[^0-9]', '', 'g')) > {$maxLength}
+            SQL
+        );
     }
 
     /**
@@ -1198,6 +1230,55 @@ class LegacyDuplicateValidationService
                       AND itemid IS NOT NULL
                       AND account IS NOT NULL
                       AND layout.pk IS NULL
+                SQL
+            ),
+        ];
+    }
+
+    /**
+     * Linhas de `hist` que o `AnalyticsSource` não migra (tipo fora de imp/exp)
+     * ou que quebrariam o chunk no destino (`records_count` nulo ou negativo),
+     * e linhas sem `inclusao`, que migrariam com a data da migração.
+     *
+     * @return array<int, array<string, string|null>>
+     */
+    private function analyticsRules(): array
+    {
+        return [
+            $this->buildInvalidRowsRule(
+                entity: 'analytics',
+                table: 'hist',
+                rule: 'invalid_type',
+                field: 'type',
+                invalidRowsSql: <<<'SQL'
+                    SELECT COALESCE(tipo::text, '(nulo)') AS value, pk::text AS legacy_id
+                    FROM hist
+                    WHERE tipo IS NULL
+                       OR LOWER(tipo) NOT IN ('imp', 'exp')
+                SQL
+            ),
+            $this->buildInvalidRowsRule(
+                entity: 'analytics',
+                table: 'hist',
+                rule: 'invalid_records_total',
+                field: 'records_count',
+                invalidRowsSql: <<<'SQL'
+                    SELECT COALESCE(lancamentos::text, '(nulo)') AS value, pk::text AS legacy_id
+                    FROM hist
+                    WHERE LOWER(tipo) IN ('imp', 'exp')
+                      AND (lancamentos IS NULL OR lancamentos < 0)
+                SQL
+            ),
+            $this->buildInvalidRowsRule(
+                entity: 'analytics',
+                table: 'hist',
+                rule: 'missing_created_at',
+                field: 'created_at',
+                invalidRowsSql: <<<'SQL'
+                    SELECT 'inclusao nula' AS value, pk::text AS legacy_id
+                    FROM hist
+                    WHERE LOWER(tipo) IN ('imp', 'exp')
+                      AND inclusao IS NULL
                 SQL
             ),
         ];

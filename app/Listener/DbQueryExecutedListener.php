@@ -21,6 +21,12 @@ use Hyperf\Logger\LoggerFactory;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
+use function Hyperf\Support\env;
+
+/**
+ * Grava cada query do Query Builder no canal `sql`, só com `FULL_LOG_APPLICATION=true` no `.env`
+ * (padrão `false`). A flag é lida no boot: mudar o `.env` exige reiniciar o servidor e o worker.
+ */
 #[Listener]
 class DbQueryExecutedListener implements ListenerInterface
 {
@@ -32,13 +38,21 @@ class DbQueryExecutedListener implements ListenerInterface
     public const SKIP_LOG_CONTEXT_KEY = 'db_query_log.skip';
 
     /**
+     * Variável de ambiente que liga o log SQL completo (diagnóstico).
+     */
+    public const ENV_FULL_LOG = 'FULL_LOG_APPLICATION';
+
+    /**
      * @var LoggerInterface
      */
     private $logger;
 
+    private bool $enabled;
+
     public function __construct(ContainerInterface $container)
     {
         $this->logger = $container->get(LoggerFactory::class)->get('sql');
+        $this->enabled = self::fullLogEnabled();
     }
 
     public function listen(): array
@@ -53,6 +67,10 @@ class DbQueryExecutedListener implements ListenerInterface
      */
     public function process(object $event): void
     {
+        if (! $this->enabled) {
+            return;
+        }
+
         if (Context::get(self::SKIP_LOG_CONTEXT_KEY) === true) {
             return;
         }
@@ -74,5 +92,16 @@ class DbQueryExecutedListener implements ListenerInterface
 
             $this->logger->info(sprintf('[%s] %s', $event->time, $sql));
         }
+    }
+
+    private static function fullLogEnabled(): bool
+    {
+        $value = env(self::ENV_FULL_LOG, false);
+
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? false;
     }
 }
